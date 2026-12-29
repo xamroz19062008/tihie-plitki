@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Тихие плитки</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Тихие плитки">
+<meta name="theme-color" content="#e9e5dd" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1f1f1e" media="(prefers-color-scheme: dark)">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-180.png">
+<style>
+:root{--bg:#e9e5dd;--well:#dcd7cc;--hole:#e3dfd5;--ink:#45423c;--dim:#716c62;
+--t1:#87937f;--t2:#a98b7b;--t3:#7f8a94;--t4:#ab9c7f;--t5:#8f8089}
+@media(prefers-color-scheme:dark){:root{--bg:#1f1f1e;--well:#292826;--hole:#32312e;--ink:#d8d3c8;--dim:#9b958a;
+--t1:#7d8a76;--t2:#9c7f70;--t3:#75818c;--t4:#a09175;--t5:#877983}}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;overflow:hidden;overscroll-behavior:none;background:var(--bg);color:var(--ink);
+font-family:ui-rounded,-apple-system,system-ui,sans-serif;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+#app{position:fixed;inset:0;padding:calc(env(safe-area-inset-top) + 12px) 16px calc(env(safe-area-inset-bottom) + 12px);
+display:flex;flex-direction:column;align-items:center;justify-content:space-evenly;touch-action:none;
+--cell:min(calc((100vw - 44px)/8),calc((100dvh - 290px)/8),56px)}
+header{width:calc(var(--cell)*8 + 12px);display:flex;justify-content:space-between;align-items:flex-end}
+.lab{font-size:13px;color:var(--dim)}
+#score{font-size:44px;font-weight:600;line-height:1.1;font-variant-numeric:tabular-nums}
+#best{font-size:20px;font-weight:600;font-variant-numeric:tabular-nums}
+.right{text-align:right}
+button{font:inherit;color:var(--ink);background:var(--well);border:0;border-radius:12px;padding:12px 18px;min-height:44px;touch-action:manipulation}
+#board{position:relative;padding:6px;border-radius:14px;background:var(--well);display:grid;
+grid-template-columns:repeat(8,var(--cell));grid-auto-rows:var(--cell)}
+.c{padding:1.5px}
+.c i{display:block;width:100%;height:100%;border-radius:24%;background:var(--hole)}
+.c.on i,.p i{background:var(--k)}
+.c.ghost i{background:var(--k);opacity:.4}
+.c.will i{background:var(--k);opacity:1}
+.c.gone i{animation:gone .38s ease-in both}
+@keyframes gone{from{background:var(--k)}60%{background:var(--k);transform:scale(.4)}to{background:var(--hole);transform:none}}
+#tray{display:flex;width:calc(var(--cell)*8 + 12px);height:calc(var(--cell)*3)}
+.slot{flex:1;display:flex;align-items:center;justify-content:center;touch-action:none}
+.slot.no{opacity:.35}.slot.held .p{visibility:hidden}
+.p{display:grid;pointer-events:none}.p b{padding:1px}
+.p i{display:block;width:100%;height:100%;border-radius:24%}
+#fly{position:fixed;left:0;top:0;z-index:5;pointer-events:none}
+#pop{position:absolute;left:0;right:0;top:42%;text-align:center;font-size:26px;font-weight:700;pointer-events:none;opacity:0}
+#pop span{background:var(--bg);border-radius:14px;padding:8px 16px}
+#pop.go{animation:pop 1s ease-out}
+@keyframes pop{0%{opacity:0;transform:translateY(12px)}15%,65%{opacity:1;transform:none}100%{opacity:0;transform:translateY(-14px)}}
+#end{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:color-mix(in srgb,var(--bg) 78%,transparent);z-index:9}
+#end.show{display:flex}
+#card{background:var(--bg);border:1px solid var(--well);border-radius:20px;padding:26px;width:min(300px,86vw);text-align:center}
+#card h1{font-size:22px;margin:0 0 6px}#card p{margin:0 0 18px;color:var(--dim)}
+#card button{width:100%;margin-top:8px}#again{background:var(--ink);color:var(--bg);font-weight:600}
+@media(prefers-reduced-motion:reduce){.c.gone i,#pop.go{animation-duration:.01s}}
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <div><div class="lab">Очки <span id="mult"></span></div><div id="score">0</div></div>
+    <div class="right"><div class="lab">Рекорд</div><div id="best">0</div></div>
+  </header>
+  <div id="board" aria-label="Поле 8 на 8"></div>
+  <div id="tray"></div>
+  <button id="restart">Начать заново</button>
+</div>
+<div id="fly"></div>
+<div id="end" role="dialog" aria-modal="true"><div id="card"><h1 id="endTitle"></h1><p id="endText"></p>
+  <button id="again">Новая игра</button><button id="cancel">Продолжить</button></div></div>
+<script src="engine.js"></script>
+<script>
+const E = Engine, $ = id => document.getElementById(id), KEY = 'tihie-plitki-v1';
+const fmt = n => n.toLocaleString('ru-RU');
+let best = 0, g = null, record = false;
+try {
+  const s = JSON.parse(localStorage.getItem(KEY));
+  if (s) { best = Number(s.best) || 0; record = !!s.record;
+    if (s.game && s.game.board.length === 64 && s.game.tray.length === 3) g = s.game; }
+} catch {}
+if (!g) g = E.newGame(best);
+function save() { try { localStorage.setItem(KEY, JSON.stringify({ best, record, game: g })); } catch {} }
+if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+
+const cells = Array.from({ length: 64 }, () => {
+  const d = document.createElement('div'); d.className = 'c'; d.append(document.createElement('i')); $('board').append(d); return d;
+});
+$('board').insertAdjacentHTML('beforeend', '<div id="pop"><span></span></div>');
+const slots = [0, 1, 2].map(i => {
+  const d = document.createElement('div'); d.className = 'slot'; $('tray').append(d);
+  d.addEventListener('pointerdown', e => grab(e, i)); return d;
+});
+const cellSize = () => cells[0].getBoundingClientRect().width;
+function pieceEl(p, size) {
+  const s = E.SHAPES[p.id], d = document.createElement('div');
+  d.className = 'p'; d.style.cssText = `--k:var(--t${p.tone});grid-template-columns:repeat(${s.w},${size}px);grid-auto-rows:${size}px`;
+  for (const [r, c] of s.cells) {
+    const b = document.createElement('b'); b.style.gridArea = `${r + 1}/${c + 1}`; b.append(document.createElement('i')); d.append(b);
+  }
+  return d;
+}
+function drawBoard() {
+  g.board.forEach((t, k) => { cells[k].className = t ? 'c on' : 'c'; cells[k].style.setProperty('--k', `var(--t${t || 1})`); });
+}
+function drawTray() {
+  const size = cellSize() * 0.52;
+  slots.forEach((el, i) => {
+    const p = g.tray[i]; el.replaceChildren(); el.className = 'slot';
+    if (p) { el.append(pieceEl(p, size)); if (!E.anyFit(g.board, E.SHAPES[p.id])) el.classList.add('no'); }
+  });
+}
+function drawScore() {
+  $('score').textContent = fmt(g.score); $('best').textContent = fmt(best);
+  const m = E.multFor(g.ease); $('mult').textContent = m > 1 ? '×' + m : '';
+}
+function draw() { drawBoard(); drawTray(); drawScore(); }
+
+let drag = null;
+function grab(e, i) {
+  if (drag || g.over || !g.tray[i] || $('end').classList.contains('show')) return;
+  e.preventDefault();
+  const p = g.tray[i], cell = cellSize();
+  drag = { i, p, cell, id: e.pointerId, s: E.SHAPES[p.id], spot: null, box: cells[0].getBoundingClientRect() };
+  slots[i].classList.add('held');
+  $('fly').replaceChildren(pieceEl(p, cell));
+  follow(e);
+}
+function follow(e) {
+  const { s, cell, box } = drag;
+  // Фигура держится выше пальца, чтобы её было видно.
+  const x = e.clientX - s.w * cell / 2, y = e.clientY - s.h * cell - 48;
+  $('fly').style.transform = `translate(${x}px,${y}px)`;
+  const fc = (x - box.left) / cell, fr = (y - box.top) / cell;
+  let spot = null, near = 0.8;
+  for (let r = Math.floor(fr); r <= Math.floor(fr) + 1; r++) for (let c = Math.floor(fc); c <= Math.floor(fc) + 1; c++) {
+    const d = Math.hypot(r - fr, c - fc);
+    if (d < near && E.fits(g.board, s, r, c)) { near = d; spot = { r, c }; }
+  }
+  const old = drag.spot;
+  if (old === spot || (old && spot && old.r === spot.r && old.c === spot.c)) return;
+  drag.spot = spot; drawBoard();
+  if (!spot) return;
+  const paint = (k, cls) => { cells[k].className = 'c ' + cls; cells[k].style.setProperty('--k', `var(--t${drag.p.tone})`); };
+  for (const [y2, x2] of s.cells) paint((spot.r + y2) * 8 + spot.c + x2, 'ghost');
+  for (const k of E.put(g.board, s, spot.r, spot.c, drag.p.tone).cleared.keys()) paint(k, 'will');
+}
+function release(e, ok) {
+  if (!drag || e.pointerId !== drag.id) return;
+  if (ok) follow(e);
+  const { i, spot } = drag; drag = null; $('fly').replaceChildren();
+  const res = ok && spot ? E.move(g, i, spot.r, spot.c) : null;
+  if (res && g.score > best) { best = g.score; record = true; }
+  save(); draw();
+  if (!res) return;
+  for (const [k, tone] of res.cleared) { cells[k].style.setProperty('--k', `var(--t${tone})`); cells[k].classList.add('gone'); }
+  if (res.lines) {
+    $('pop').firstChild.textContent = '+' + fmt(res.pts) + (res.streak > 1 ? ` · серия ${res.streak}` : '');
+    $('pop').classList.remove('go'); void $('pop').offsetWidth; $('pop').classList.add('go');
+  }
+  if (g.over) setTimeout(showEnd, 700);
+}
+addEventListener('pointermove', e => { if (drag && e.pointerId === drag.id) follow(e); });
+addEventListener('pointerup', e => release(e, true));
+addEventListener('pointercancel', e => release(e, false));
+document.addEventListener('touchmove', e => e.preventDefault(), { passive: false });
+document.addEventListener('contextmenu', e => e.preventDefault());
+
+function showEnd() {
+  $('endTitle').textContent = record ? 'Новый рекорд' : 'Ходов больше нет';
+  $('endText').textContent = `Очки: ${fmt(g.score)}. Рекорд: ${fmt(best)}.`;
+  $('cancel').style.display = 'none'; $('end').classList.add('show');
+}
+function start() { g = E.newGame(best); record = false; save(); draw(); $('end').classList.remove('show'); }
+$('restart').onclick = () => {
+  if (g.over) return showEnd();
+  $('endTitle').textContent = 'Начать заново?'; $('endText').textContent = 'Текущая игра закончится, рекорд сохранится.';
+  $('cancel').style.display = ''; $('end').classList.add('show');
+};
+$('again').onclick = start;
+$('cancel').onclick = () => $('end').classList.remove('show');
+addEventListener('resize', () => { if (!drag) drawTray(); });
+draw(); if (g.over) showEnd();
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+</script>
+</body>
+</html>
