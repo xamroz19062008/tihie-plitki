@@ -97,6 +97,38 @@
     return out;
   }
 
+  // Идеальный набор: ищет три фигуры, которые вместе убирают несколько линий.
+  function perfect(board, rnd = Math.random) {
+    let beam = [{ board, ids: [], lines: 0, value: 0 }];
+    for (let n = 0; n < 3; n++) {
+      const next = [];
+      for (const b of beam) SHAPES.forEach((s, id) => {
+        let top = null;
+        for (const p of placements(b.board, s)) {
+          const lines = b.lines + p.res.lines, left = p.res.board.filter(Boolean).length;
+          const value = p.value + b.lines * 8 + (left ? 0 : 60) + rnd();
+          if (!top || value > top.value) top = { board: p.res.board, ids: [...b.ids, id], lines, value };
+        }
+        if (top) next.push(top);
+      });
+      beam = next.sort((a, z) => z.value - a.value).slice(0, 6);
+    }
+    const win = beam.find(b => b.lines >= 3 || (b.lines && b.board.every(v => !v)));
+    if (!win) return null;
+    const ids = win.ids.slice();
+    for (let i = 2; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [ids[i], ids[j]] = [ids[j], ids[i]]; }
+    return { tray: ids.map(id => ({ id, tone: 1 + Math.floor(rnd() * 5) })), target: Math.min(win.lines, 3) };
+  }
+  // Новая тройка. Идеальная бывает время от времени, не чаще чем раз в три раздачи.
+  function refill(g, rnd = Math.random) {
+    g.gift = null; g.since = (g.since || 0) + 1;
+    if (g.since > 2 && g.board.filter(Boolean).length >= 12 && rnd() < 0.2 + 0.15 * g.ease) {
+      const p = perfect(g.board, rnd);
+      if (p) { g.tray = p.tray; g.gift = { target: p.target, lines: 0 }; g.since = 0; return; }
+    }
+    g.tray = deal(g.board, g.ease, rnd);
+  }
+
   function newGame(best, rnd) {
     const ease = easeFor(best), board = emptyBoard();
     return { board, tray: deal(board, ease, rnd), score: 0, streak: 0, idle: 0, ease, over: false };
@@ -112,12 +144,16 @@
       pts += 10 * res.lines * res.lines * Math.min(g.streak, 10);
       if (res.board.every(v => !v)) pts += 200;
     } else if (++g.idle >= 3) g.streak = 0;
+    if (g.gift) g.gift.lines += res.lines;
+    const last = g.tray.every((t, i) => !t || i === slot);
+    const perfectDone = !!(last && g.gift && g.gift.lines >= g.gift.target);
+    if (perfectDone) pts += 150;
     pts *= multFor(g.ease);
     g.board = res.board; g.score += pts; g.tray[slot] = null;
-    if (g.tray.every(t => !t)) g.tray = deal(g.board, g.ease, rnd);
+    if (last) refill(g, rnd);
     g.over = !g.tray.some(t => t && anyFit(g.board, SHAPES[t.id]));
-    return { pts, lines: res.lines, cleared: res.cleared, streak: g.streak };
+    return { pts, lines: res.lines, cleared: res.cleared, streak: g.streak, perfect: perfectDone };
   }
-  const api = { N, SHAPES, fits, anyFit, put, placements, easeFor, multFor, deal, newGame, move };
+  const api = { N, SHAPES, fits, anyFit, put, placements, easeFor, multFor, deal, perfect, refill, newGame, move };
   if (typeof module !== 'undefined') module.exports = api; else root.Engine = api;
 })(this);

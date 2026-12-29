@@ -22,7 +22,7 @@ html,body{margin:0;height:100%;overflow:hidden;overscroll-behavior:none;backgrou
 font-family:ui-rounded,-apple-system,system-ui,sans-serif;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 #app{position:fixed;inset:0;padding:calc(env(safe-area-inset-top) + 12px) 16px calc(env(safe-area-inset-bottom) + 12px);
 display:flex;flex-direction:column;align-items:center;justify-content:space-evenly;touch-action:none;
---cell:min(calc((100vw - 44px)/8),calc((100dvh - 290px)/8),56px)}
+--cell:min(calc((100vw - 44px)/8),calc((100dvh - 310px)/8),56px)}
 header{width:calc(var(--cell)*8 + 12px);display:flex;justify-content:space-between;align-items:flex-end}
 .lab{font-size:13px;color:var(--dim)}
 #score{font-size:44px;font-weight:600;line-height:1.1;font-variant-numeric:tabular-nums}
@@ -48,6 +48,7 @@ grid-template-columns:repeat(8,var(--cell));grid-auto-rows:var(--cell)}
 #pop span{background:var(--bg);border-radius:14px;padding:8px 16px}
 #pop.go{animation:pop 1s ease-out}
 @keyframes pop{0%{opacity:0;transform:translateY(12px)}15%,65%{opacity:1;transform:none}100%{opacity:0;transform:translateY(-14px)}}
+#hint{height:20px;font-size:14px;color:var(--dim);text-align:center}
 #end{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:color-mix(in srgb,var(--bg) 78%,transparent);z-index:9}
 #end.show{display:flex}
 #card{background:var(--bg);border:1px solid var(--well);border-radius:20px;padding:26px;width:min(300px,86vw);text-align:center}
@@ -63,6 +64,7 @@ grid-template-columns:repeat(8,var(--cell));grid-auto-rows:var(--cell)}
     <div class="right"><div class="lab">Рекорд</div><div id="best">0</div></div>
   </header>
   <div id="board" aria-label="Поле 8 на 8"></div>
+  <div id="hint" role="status"></div>
   <div id="tray"></div>
   <button id="restart">Начать заново</button>
 </div>
@@ -114,28 +116,44 @@ function drawScore() {
   $('score').textContent = fmt(g.score); $('best').textContent = fmt(best);
   const m = E.multFor(g.ease); $('mult').textContent = m > 1 ? '×' + m : '';
 }
-function draw() { drawBoard(); drawTray(); drawScore(); }
+function draw() { drawBoard(); drawTray(); drawScore(); $('hint').textContent = g.gift ? 'Идеальный набор: собери линии и получи бонус' : ''; }
 
+// Вибрация. В Safari нет navigator.vibrate, поэтому там щёлкает скрытый системный переключатель.
+const tap = document.createElement('label'); tap.style.display = 'none'; tap.setAttribute('aria-hidden', 'true');
+tap.innerHTML = '<input type="checkbox" switch tabindex="-1">'; document.body.append(tap);
+function buzz(times) {
+  try {
+    if (navigator.vibrate) return void navigator.vibrate(Array.from({ length: times * 2 - 1 }, (_, i) => i % 2 ? 60 : 15));
+    for (let i = 0; i < times; i++) i ? setTimeout(() => tap.click(), i * 90) : tap.click();
+  } catch {}
+}
+
+const SPEED = 1.45, REACH = 2.2;
 let drag = null;
 function grab(e, i) {
   if (drag || g.over || !g.tray[i] || $('end').classList.contains('show')) return;
   e.preventDefault();
   const p = g.tray[i], cell = cellSize();
-  drag = { i, p, cell, id: e.pointerId, s: E.SHAPES[p.id], spot: null, box: cells[0].getBoundingClientRect() };
+  drag = { i, p, cell, id: e.pointerId, s: E.SHAPES[p.id], spot: null, box: cells[0].getBoundingClientRect(), x0: e.clientX, y0: e.clientY };
   slots[i].classList.add('held');
   $('fly').replaceChildren(pieceEl(p, cell));
   follow(e);
 }
 function follow(e) {
-  const { s, cell, box } = drag;
+  const { s, cell, box, x0, y0 } = drag;
   // Фигура держится выше пальца, чтобы её было видно.
-  const x = e.clientX - s.w * cell / 2, y = e.clientY - s.h * cell - 48;
+  // И движется быстрее пальца, чтобы хватало короткого движения.
+  const px = x0 + (e.clientX - x0) * SPEED, py = y0 + (e.clientY - y0) * SPEED;
+  const x = px - s.w * cell / 2, y = py - s.h * cell - 48;
   $('fly').style.transform = `translate(${x}px,${y}px)`;
   const fc = (x - box.left) / cell, fr = (y - box.top) / cell;
-  let spot = null, near = 0.8;
-  for (let r = Math.floor(fr); r <= Math.floor(fr) + 1; r++) for (let c = Math.floor(fc); c <= Math.floor(fc) + 1; c++) {
-    const d = Math.hypot(r - fr, c - fc);
-    if (d < near && E.fits(g.board, s, r, c)) { near = d; spot = { r, c }; }
+  // Ближайшее подходящее место. Место, где сгорит линия, притягивает чуть сильнее.
+  let spot = null, near = Infinity;
+  for (let r = Math.ceil(fr - REACH); r <= fr + REACH; r++) for (let c = Math.ceil(fc - REACH); c <= fc + REACH; c++) {
+    let d = Math.hypot(r - fr, c - fc);
+    if (d > REACH || !E.fits(g.board, s, r, c)) continue;
+    if (E.put(g.board, s, r, c, 1).lines) d -= 0.8;
+    if (d < near) { near = d; spot = { r, c }; }
   }
   const old = drag.spot;
   if (old === spot || (old && spot && old.r === spot.r && old.c === spot.c)) return;
@@ -153,9 +171,10 @@ function release(e, ok) {
   if (res && g.score > best) { best = g.score; record = true; }
   save(); draw();
   if (!res) return;
+  buzz(res.perfect ? 4 : res.lines ? 2 : 1);
   for (const [k, tone] of res.cleared) { cells[k].style.setProperty('--k', `var(--t${tone})`); cells[k].classList.add('gone'); }
-  if (res.lines) {
-    $('pop').firstChild.textContent = '+' + fmt(res.pts) + (res.streak > 1 ? ` · серия ${res.streak}` : '');
+  if (res.lines || res.perfect) {
+    $('pop').firstChild.textContent = (res.perfect ? 'Идеально! ' : '') + '+' + fmt(res.pts) + (res.streak > 1 ? ` · серия ${res.streak}` : '');
     $('pop').classList.remove('go'); void $('pop').offsetWidth; $('pop').classList.add('go');
   }
   if (g.over) setTimeout(showEnd, 700);
@@ -181,6 +200,10 @@ $('again').onclick = start;
 $('cancel').onclick = () => $('end').classList.remove('show');
 addEventListener('resize', () => { if (!drag) drawTray(); });
 draw(); if (g.over) showEnd();
+if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
+  // Вышла новая версия: перезагрузить, партия уже сохранена.
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (!drag) location.reload(); });
+}
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 </script>
 </body>
